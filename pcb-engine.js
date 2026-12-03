@@ -15,7 +15,12 @@
   var VIA_DRILL = 0.6;
   var VIA_PAD = 1.1;
   var MASK = 0.05;
-  var EDGE_KEEP = 0.4;
+  /* JLCPCB standard legend: stroke ≥ 0.15 mm, character height ≥ 1.0 mm,
+     and ink at least 0.15 mm clear of a pad. 0.16 mm stays above the floor
+     after rounding. https://jlcpcb.com/capabilities */
+  var SILK_W = 0.16;
+  var SILK_H = 1.0;
+  var SILK_GAP = 0.15;
 
   function r2(n) { return Math.round(n * 100) / 100; }
   function snap(n) { return r2(Math.round(n / 1.27) * 1.27); }
@@ -30,18 +35,49 @@
     var dx = ax - bx, dy = ay - by;
     return Math.sqrt(dx * dx + dy * dy);
   }
+  function segDist(ax, ay, bx, by, cx, cy) {
+    var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    if (l2 < 1e-9) return Math.hypot(cx - ax, cy - ay);
+    var t = ((cx - ax) * dx + (cy - ay) * dy) / l2;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    return Math.hypot(cx - (ax + t * dx), cy - (ay + t * dy));
+  }
+  function distPointRect(px, py, cx, cy, w, h) {
+    var dx = Math.abs(px - cx) - w / 2;
+    var dy = Math.abs(py - cy) - h / 2;
+    if (dx > 0 && dy > 0) return Math.hypot(dx, dy);
+    return Math.max(dx, dy);
+  }
+  function pointInLoop(x, y, loop) {
+    var inside = false;
+    for (var i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      var xi = loop[i][0], yi = loop[i][1];
+      var xj = loop[j][0], yj = loop[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function distToLoop(x, y, loop) {
+    var best = 1e9;
+    for (var i = 0; i < loop.length; i++) {
+      var a = loop[i], b = loop[(i + 1) % loop.length];
+      var d = segDist(a[0], a[1], b[0], b[1], x, y);
+      if (d < best) best = d;
+    }
+    return best;
+  }
 
   function pad(id, x, y, drill, dia, group, label) {
     return { id: id, x: x, y: y, drill: drill, dia: dia, group: group || id, label: label || group || id };
   }
 
-  /* BBC micro:bit 80-pin THT Edge Connector Socket (Kitronik 5604 / 4UCON 17809).
-     Housing: 56.89 x 8.88 x 14.0mm with central card slot and 2 locating posts
-     at x = +-26.035mm. The 21 active micro:bit V2 signals (5 main rings: P0, P1,
-     P2, 3V, GND + 16 GPIO strips) are broken out on 2 staggered THT rows
-     (y = -1.90mm and y = +1.90mm, minimum 2.54mm same-row pitch, 4.01mm diagonal)
-     so every signal is a distinct hand-solderable THT pad and the micro:bit plugs
-     upright into the socket. */
+  /* Classroom micro:bit breakout, not the 4UCON 17809 land pattern.
+     The real socket is an 80-pin, 1.27 mm card-edge (body about 56.89 × 8.8 mm).
+     These pads are 21 hand-solder signals on two staggered rows (y = ±1.90 mm,
+     the connector's row spacing) so a class can solder them. A factory 4UCON
+     17809 will not drop onto this footprint. Locating holes are unplated 2.0 mm
+     drills at x = ±26.04 mm; they are not electrical pins. */
   var UBIT_PINS = [
     ["P3", -24.13, -1.9, 0],
     ["P0", -21.59, 1.9, 1],
@@ -80,8 +116,8 @@
         label: p[0]
       };
     });
-    pads.push({ id: "M1", x: -26.04, y: 0, drill: 2.0, dia: 3.2, group: "H", label: "M1", mechanical: true });
-    pads.push({ id: "M2", x: 26.04, y: 0, drill: 2.0, dia: 3.2, group: "H", label: "M2", mechanical: true });
+    pads.push({ id: "M1", x: -26.04, y: 0, drill: 2.0, dia: 2.0, group: "H", label: "M1", mechanical: true, npth: true });
+    pads.push({ id: "M2", x: 26.04, y: 0, drill: 2.0, dia: 2.0, group: "H", label: "M2", mechanical: true, npth: true });
     return pads;
   }
 
@@ -123,12 +159,20 @@
     dig8.forEach(function (p, i) {
       add("E" + (i + 1), p[1], 50.8, p[0], p[0]);
     });
-    var icsp = [["5V", 63.627, 30.48], ["MISO", 63.627, 27.94], ["RESET", 63.627, 25.4], ["GND", 66.167, 30.48], ["MOSI", 66.167, 27.94], ["SCK", 66.167, 25.4]];
+    /* ICSP from Arduino_Uno_R3_Shield (Alarm-Siren, sourced from docs.arduino.cc).
+       KiCad Y is negated: MISO/SCK/RESET on x=63.627, 5V/MOSI/GND on x=66.167.
+       Pad ids I1–I6 stay on these coordinates so older drafts still hit the same hole;
+       sanitize() remaps pre-v3 signal names onto the corrected holes. */
+    var icsp = [["MISO", 63.627, 30.48], ["SCK", 63.627, 27.94], ["RESET", 63.627, 25.4], ["5V", 66.167, 30.48], ["MOSI", 66.167, 27.94], ["GND", 66.167, 25.4]];
     icsp.forEach(function (p, i) {
       add("I" + (i + 1), p[1], p[2], p[0], p[0]);
     });
+    /* Official shield mounting holes are unplated Ø3.2 mm, not a 5 mm copper ring. */
     [[13.97, 2.54], [15.24, 50.8], [66.04, 7.62], [66.04, 35.56]].forEach(function (p, i) {
-      pads.push({ id: "M" + (i + 1), x: p[0], y: p[1], drill: 3.2, dia: 5.0, group: "H", label: "M" + (i + 1), mechanical: true });
+      pads.push({ id: "M" + (i + 1), x: p[0], y: p[1], drill: 3.2, dia: 3.2, group: "H", label: "M" + (i + 1), mechanical: true, npth: true });
+    });
+    pads.forEach(function (p) {
+      if (p.group === "GND") { p.shape = "rect"; p.w = p.dia; p.h = p.dia; }
     });
     return pads;
   }
@@ -291,7 +335,7 @@
     {
       id: "ubit",
       name: "micro:bit 插座",
-      blurb: "BBC micro:bit 專用直插金手指母座（4UCON / Kitronik），焊接後直接將 micro:bit 插落卡槽",
+      blurb: "21 個 micro:bit 訊號的手焊交錯焊盤。外殼尺寸參考 4UCON 17809，但不是 1.27mm、80 腳的原廠焊盤",
       prefix: "U",
       pads: ubitPads(),
       box: { w: 58.2, h: 14.4 },
@@ -336,7 +380,7 @@
 
   function blank(name) {
     return {
-      version: 2,
+      version: 3,
       name: name || "我的電路板",
       w: 70,
       h: 45,
@@ -394,7 +438,8 @@
         ring: !!p.ring,
         uid: part.uid,
         ref: part.ref,
-        mechanical: !!(spec.mechanical || p.mechanical)
+        mechanical: !!(spec.mechanical || p.mechanical),
+        npth: !!p.npth
       };
       if (p.shape === "rect") {
         out.shape = "rect";
@@ -581,11 +626,15 @@
     net.pins.forEach(function (pin) {
       var part = findPart(doc, pin.uid);
       if (!part) return;
-      var pads = worldPads(part).filter(function (p) { return p.id === pin.pad; });
+      var all = worldPads(part);
+      var pads = all.filter(function (p) { return p.id === pin.pad; });
+      if (!pads.length) pads = all.filter(function (p) { return p.group === pin.pad && !p.mechanical && !p.npth; });
       if (!pads.length) return;
       var key = pin.uid + ":" + pads[0].group;
       if (!map[key]) map[key] = { key: key, pads: [], ref: part.ref, label: pads[0].label };
-      map[key].pads.push(pads[0]);
+      pads.forEach(function (p) {
+        if (!map[key].pads.some(function (q) { return q.id === p.id; })) map[key].pads.push(p);
+      });
     });
     return Object.keys(map).map(function (k) { return map[k]; });
   }
@@ -640,7 +689,7 @@
     return out;
   }
 
-  function routePair(doc, sourcePads, goalPads, blockedBase, prefer) {
+  function routePair(doc, sourcePads, goalPads, blockedBase, viaBlocked, prefer) {
     var g = gridSize(doc);
     var gw = g.gw, gh = g.gh, ncell = gw * gh;
     var own = new Uint8Array(ncell);
@@ -719,11 +768,9 @@
           heap.push(nc, nid);
         }
       }
-      var edge = gx * CELL < 1 || gy * CELL < 1 || gx * CELL > doc.w - 1 || gy * CELL > doc.h - 1;
-      if (!edge && !(blockedBase[0 * ncell + idx] && blockedBase[1 * ncell + idx] && !own[idx])) {
+      if (!(viaBlocked && viaBlocked[idx] && !own[idx])) {
         var other = (1 - layer) * ncell + idx;
-        var vc = c0 + (own[idx] ? 0 : 5);
-        if (!own[idx] && (blockedBase[0 * ncell + idx] || blockedBase[1 * ncell + idx])) vc = 99999;
+        var vc = c0 + (own[idx] ? 0 : 8);
         if (vc < cost[other]) {
           cost[other] = vc;
           parent[other] = id0;
@@ -772,6 +819,11 @@
       ext = extend(last.pts[last.pts.length - 1], goalPads);
       if (ext) last.pts.push(ext);
     }
+    for (var vi = 0; vi < vias.length; vi++) {
+      for (var vj = vi + 1; vj < vias.length; vj++) {
+        if (dist(vias[vi][0], vias[vi][1], vias[vj][0], vias[vj][1]) < VIA_DRILL + 0.25) return null;
+      }
+    }
     var cells = pts.map(function (p) { return p.layer * ncell + p.idx; });
     return { segs: segs, vias: vias, cells: cells };
   }
@@ -788,99 +840,178 @@
     return out;
   }
 
-  function paintBlocked(doc, net, extraTraces) {
+  function buildKeepout(doc, margin) {
     var g = gridSize(doc);
-    var ncell = g.gw * g.gh;
-    var blocked = new Uint8Array(ncell * 2);
-    function blockCircle(x, y, rad, layers) {
-      cellsIn(x, y, rad, g.gw, g.gh).forEach(function (idx) {
-        for (var L = 0; L < layers.length; L++) blocked[layers[L] * ncell + idx] = 1;
-      });
-    }
-    for (var x = 0; x < g.gw; x++) {
-      for (var y = 0; y < g.gh; y++) {
+    var mask = new Uint8Array(g.gw * g.gh);
+    var loop = outlineLoops(doc)[0];
+    for (var y = 0; y < g.gh; y++) {
+      for (var x = 0; x < g.gw; x++) {
         var xm = x * CELL, ym = y * CELL;
-        if (xm < EDGE_KEEP || ym < EDGE_KEEP || xm > doc.w - EDGE_KEEP || ym > doc.h - EDGE_KEEP) {
-          blocked[y * g.gw + x] = 1;
-          blocked[ncell + y * g.gw + x] = 1;
+        if (!pointInLoop(xm, ym, loop) || distToLoop(xm, ym, loop) < margin) mask[y * g.gw + x] = 1;
+      }
+    }
+    return mask;
+  }
+
+  function paintBlocked(doc, net, extraTraces, edgeTrace, edgeVia) {
+    var g = gridSize(doc);
+    var gw = g.gw, gh = g.gh, ncell = gw * gh;
+    var blocked = new Uint8Array(ncell * 2);
+    var viaBlocked = new Uint8Array(ncell);
+    var i;
+    for (i = 0; i < ncell; i++) {
+      if (edgeTrace && edgeTrace[i]) {
+        blocked[i] = 1;
+        blocked[ncell + i] = 1;
+      }
+      if (edgeVia && edgeVia[i]) viaBlocked[i] = 1;
+    }
+    function markCell(idx, layers, via) {
+      if (via) viaBlocked[idx] = 1;
+      if (layers) {
+        for (var L = 0; L < layers.length; L++) blocked[layers[L] * ncell + idx] = 1;
+      }
+    }
+    function scan(x, y, reach, test, layers, via) {
+      var x0 = Math.max(0, Math.floor((x - reach) / CELL));
+      var x1 = Math.min(gw - 1, Math.ceil((x + reach) / CELL));
+      var y0 = Math.max(0, Math.floor((y - reach) / CELL));
+      var y1 = Math.min(gh - 1, Math.ceil((y + reach) / CELL));
+      for (var yy = y0; yy <= y1; yy++) {
+        for (var xx = x0; xx <= x1; xx++) {
+          if (test(xx * CELL, yy * CELL)) markCell(yy * gw + xx, layers, via);
         }
       }
     }
+    function blockPad(p, extra, layers, via) {
+      var reach = (p.npth ? (p.drill || 0) / 2 : (p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2)) + extra;
+      scan(p.x, p.y, reach, function (xm, ym) {
+        var gap;
+        if (p.npth) gap = dist(xm, ym, p.x, p.y) - (p.drill || 0) / 2;
+        else if (p.shape === "rect") gap = distPointRect(xm, ym, p.x, p.y, p.w, p.h);
+        else gap = dist(xm, ym, p.x, p.y) - p.dia / 2;
+        return gap <= extra + 1e-6;
+      }, layers, via);
+    }
+    function blockSeg(x1, y1, x2, y2, rad, layers, via) {
+      var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      var reach = Math.hypot(x2 - x1, y2 - y1) / 2 + rad;
+      scan(mx, my, reach, function (xm, ym) {
+        return segDist(x1, y1, x2, y2, xm, ym) <= rad + 1e-6;
+      }, layers, via);
+    }
+    /* A trace runs along the segment between cell centres, so a round
+       obstacle can be closer to that segment than to either centre. */
+    var traceKeep = Math.sqrt((CLEAR + TRACE / 2) * (CLEAR + TRACE / 2) + (CELL / 2) * (CELL / 2));
     foreignPads(doc, net).forEach(function (p) {
-      var rad = p.shape === "rect" ? Math.max(p.w, p.h) / 2 : p.dia / 2;
-      blockCircle(p.x, p.y, rad + CLEAR + TRACE / 2, [0, 1]);
+      blockPad(p, traceKeep, [0, 1], false);
+      blockPad(p, CLEAR + VIA_PAD / 2, null, true);
     });
     extraTraces.forEach(function (tr) {
       (tr.segs || []).forEach(function (seg) {
-        seg.pts.forEach(function (pt) {
-          blockCircle(pt[0], pt[1], TRACE / 2 + CLEAR + TRACE / 2 - 0.01, [seg.layer]);
-        });
+        var pts = seg.pts || [];
+        for (var k = 1; k < pts.length; k++) {
+          blockSeg(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], TRACE + CLEAR, [seg.layer], false);
+          blockSeg(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], TRACE / 2 + CLEAR + VIA_PAD / 2, null, true);
+        }
       });
       (tr.vias || []).forEach(function (v) {
-        blockCircle(v[0], v[1], VIA_PAD / 2 + CLEAR + TRACE / 2, [0, 1]);
+        var pseudo = { x: v[0], y: v[1], dia: VIA_PAD };
+        blockPad(pseudo, traceKeep, [0, 1], false);
+        blockPad(pseudo, CLEAR + VIA_PAD / 2, null, true);
       });
     });
-    return blocked;
+    return { blocked: blocked, viaBlocked: viaBlocked };
   }
 
-  function route(doc) {
-    doc.routes = [];
-    doc.unrouted = [];
-    var nets = doc.nets.slice().sort(function (a, b) { return a.pins.length - b.pins.length; });
-    nets.forEach(function (net) {
-      var groups = groupsInNet(doc, net);
-      if (groups.length < 2) return;
-      var linked = [0];
-      var pending = [];
-      for (var i = 1; i < groups.length; i++) pending.push(i);
-      var prefer = /負|地|GND|gnd/.test(net.name) ? 1 : 0;
-      while (pending.length) {
-        var best = null;
-        linked.forEach(function (li) {
-          pending.forEach(function (pi) {
-            groups[li].pads.forEach(function (a) {
-              groups[pi].pads.forEach(function (b) {
-                var d = dist(a.x, a.y, b.x, b.y);
-                if (!best || d < best.d) best = { d: d, li: li, pi: pi, ax: a.x, ay: a.y, bx: b.x, by: b.y };
-              });
+  function routeOne(doc, net, edgeTrace, edgeVia) {
+    var groups = groupsInNet(doc, net);
+    if (groups.length < 2) return;
+    var linked = [0];
+    var pending = [];
+    for (var i = 1; i < groups.length; i++) pending.push(i);
+    var prefer = /負|地|GND|gnd|Ground|ground/.test(net.name) ? 1 : 0;
+    while (pending.length) {
+      var bestBy = {};
+      linked.forEach(function (li) {
+        pending.forEach(function (pi) {
+          groups[li].pads.forEach(function (a) {
+            groups[pi].pads.forEach(function (b) {
+              var d = dist(a.x, a.y, b.x, b.y);
+              if (!bestBy[pi] || d < bestBy[pi].d) bestBy[pi] = { d: d, li: li, pi: pi, ax: a.x, ay: a.y, bx: b.x, by: b.y };
             });
           });
         });
-        var blocked = paintBlocked(doc, net, doc.routes.filter(function (r) { return r.netId !== net.id; }));
+      });
+      var orderPi = pending.slice().sort(function (a, b) { return bestBy[a].d - bestBy[b].d; });
+      var chosen = null;
+      var result = null;
+      for (var ci = 0; ci < orderPi.length && !result; ci++) {
+        var cand = bestBy[orderPi[ci]];
+        var painted = paintBlocked(doc, net, doc.routes.filter(function (r) { return r.netId !== net.id; }), edgeTrace, edgeVia);
         var existing = doc.routes.filter(function (r) { return r.netId === net.id; });
         var source = [];
         linked.forEach(function (li) { source = source.concat(groups[li].pads); });
         existing.forEach(function (r) {
           (r.segs || []).forEach(function (seg) {
-            seg.pts.forEach(function (pt) {
-              source.push({ x: pt[0], y: pt[1], dia: TRACE });
-            });
+            seg.pts.forEach(function (pt) { source.push({ x: pt[0], y: pt[1], dia: TRACE }); });
           });
+          (r.vias || []).forEach(function (v) { source.push({ x: v[0], y: v[1], dia: VIA_PAD }); });
         });
-        var goal = groups[best.pi].pads;
-        var result = routePair(doc, source, goal, blocked, prefer);
-        if (!result) {
-          doc.unrouted.push({
-            netId: net.id,
-            from: groups[best.li].ref + " " + groups[best.li].label,
-            to: groups[best.pi].ref + " " + groups[best.pi].label,
-            fromPt: [r2(best.ax), r2(best.ay)],
-            toPt: [r2(best.bx), r2(best.by)]
-          });
-          pending = pending.filter(function (p) { return p !== best.pi; });
-          continue;
-        }
-        var routeObj = doc.routes.filter(function (r) { return r.netId === net.id; })[0];
-        if (!routeObj) {
-          routeObj = { netId: net.id, segs: [], vias: [] };
-          doc.routes.push(routeObj);
-        }
-        result.segs.forEach(function (s) { if (s.pts.length > 1) routeObj.segs.push(s); });
-        result.vias.forEach(function (v) { routeObj.vias.push(v); });
-        linked.push(best.pi);
-        pending = pending.filter(function (p) { return p !== best.pi; });
+        var goal = groups[cand.pi].pads;
+        result = routePair(doc, source, goal, painted.blocked, painted.viaBlocked, prefer);
+        if (!result) result = routePair(doc, source, goal, painted.blocked, painted.viaBlocked, prefer ? 0 : 1);
+        if (result) chosen = cand;
       }
-    });
+      if (!result) {
+        var drop = bestBy[orderPi[0]];
+        doc.unrouted.push({
+          netId: net.id,
+          from: groups[drop.li].ref + " " + groups[drop.li].label,
+          to: groups[drop.pi].ref + " " + groups[drop.pi].label,
+          fromPt: [r2(drop.ax), r2(drop.ay)],
+          toPt: [r2(drop.bx), r2(drop.by)]
+        });
+        pending = pending.filter(function (p) { return p !== drop.pi; });
+        continue;
+      }
+      var routeObj = doc.routes.filter(function (r) { return r.netId === net.id; })[0];
+      if (!routeObj) {
+        routeObj = { netId: net.id, segs: [], vias: [] };
+        doc.routes.push(routeObj);
+      }
+      result.segs.forEach(function (s) { if (s.pts.length > 1) routeObj.segs.push(s); });
+      result.vias.forEach(function (v) { routeObj.vias.push(v); });
+      linked.push(chosen.pi);
+      pending = pending.filter(function (p) { return p !== chosen.pi; });
+    }
+  }
+
+  function route(doc) {
+    doc.routes = [];
+    doc.unrouted = [];
+    var order = doc.nets.slice().sort(function (a, b) { return a.pins.length - b.pins.length; });
+    var edgeTrace = buildKeepout(doc, TRACE / 2 + 0.25);
+    var edgeVia = buildKeepout(doc, Math.max(1, VIA_PAD / 2 + 0.25, VIA_DRILL / 2 + 0.5));
+    function run(nets) {
+      doc.routes = [];
+      doc.unrouted = [];
+      nets.forEach(function (net) { routeOne(doc, net, edgeTrace, edgeVia); });
+    }
+    run(order);
+    if (doc.unrouted.length) {
+      var failed = {};
+      doc.unrouted.forEach(function (u) { failed[u.netId] = 1; });
+      var savedR = doc.routes.slice();
+      var savedU = doc.unrouted.slice();
+      var first = [], rest = [];
+      order.forEach(function (n) { (failed[n.id] ? first : rest).push(n); });
+      run(first.concat(rest));
+      if (doc.unrouted.length > savedU.length) {
+        doc.routes = savedR;
+        doc.unrouted = savedU;
+      }
+    }
     return doc;
   }
 
@@ -910,10 +1041,178 @@
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
+  function copperAudit(doc) {
+    var errors = [];
+    var loop = outlineLoops(doc)[0];
+    var pads = [];
+    doc.parts.forEach(function (part) { worldPads(part).forEach(function (p) { pads.push(p); }); });
+    var EPS = 0.02;
+    var need = CLEAR - EPS;
+    function padOnNet(p, netId) {
+      var net = null;
+      for (var i = 0; i < doc.nets.length; i++) if (doc.nets[i].id === netId) net = doc.nets[i];
+      if (!net) return false;
+      var part = findPart(doc, p.uid);
+      var spec = part ? partById(part.type) : null;
+      for (var j = 0; j < net.pins.length; j++) {
+        var pin = net.pins[j];
+        if (pin.uid !== p.uid) continue;
+        if (pin.pad === p.id) return true;
+        /* A stored group name (GND, or a switch side) is not a pad id. */
+        if (pin.pad === p.group && spec && !spec.pads.some(function (pd) { return pd.id === pin.pad; })) return true;
+      }
+      return false;
+    }
+    function insideOwnCopper(x, y, netId) {
+      for (var i = 0; i < pads.length; i++) {
+        if (!padOnNet(pads[i], netId)) continue;
+        if (padGapPoint(x, y, pads[i]) <= 0.05) return true;
+      }
+      return false;
+    }
+    function padGapPoint(x, y, p) {
+      if (p.npth) return dist(x, y, p.x, p.y) - (p.drill || 0) / 2;
+      if (p.shape === "rect") return distPointRect(x, y, p.x, p.y, p.w, p.h);
+      return dist(x, y, p.x, p.y) - p.dia / 2;
+    }
+    function padGapSeg(a, b, p) {
+      if (p.shape === "rect" && !p.npth) {
+        var len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        var steps = Math.max(1, Math.ceil(len / 0.25));
+        var best = 1e9;
+        for (var s = 0; s <= steps; s++) {
+          var t = s / steps;
+          var g = distPointRect(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, p.x, p.y, p.w, p.h);
+          if (g < best) best = g;
+        }
+        return best;
+      }
+      return segDist(a[0], a[1], b[0], b[1], p.x, p.y) - (p.npth ? (p.drill || 0) / 2 : p.dia / 2);
+    }
+    function leavesBoard(a, b, half) {
+      var len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      var steps = Math.max(1, Math.ceil(len / 0.25));
+      for (var s = 0; s <= steps; s++) {
+        var t = s / steps;
+        var x = a[0] + (b[0] - a[0]) * t;
+        var y = a[1] + (b[1] - a[1]) * t;
+        if (!pointInLoop(x, y, loop) || distToLoop(x, y, loop) < half + 0.2 - EPS) return true;
+      }
+      return false;
+    }
+    var segs = [];
+    var vias = [];
+    (doc.routes || []).forEach(function (r) {
+      (r.segs || []).forEach(function (seg) {
+        var pts = seg.pts || [];
+        for (var i = 1; i < pts.length; i++) segs.push({ a: pts[i - 1], b: pts[i], net: r.netId, layer: seg.layer });
+      });
+      (r.vias || []).forEach(function (v) { vias.push({ x: v[0], y: v[1], net: r.netId }); });
+    });
+    var seen = {};
+    function push(code, key, extra) {
+      if (errors.length > 24 || seen[key]) return;
+      seen[key] = 1;
+      var e = { code: code, msg: code === "edge" ? "銅線超出板邊" : code === "open" ? "沒有接通" : "銅距不足" };
+      if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; });
+      errors.push(e);
+    }
+    segs.forEach(function (s) {
+      if (leavesBoard(s.a, s.b, TRACE / 2)) push("edge", "edge" + s.net, null);
+      pads.forEach(function (p) {
+        if (padOnNet(p, s.net)) return;
+        if (padGapSeg(s.a, s.b, p) - TRACE / 2 < need) push("space", "tp" + s.net + ":" + p.uid + ":" + p.id, { a: p.ref, b: p.label || p.id });
+      });
+    });
+    for (var i = 0; i < segs.length; i++) {
+      for (var j = i + 1; j < segs.length; j++) {
+        if (segs[i].net === segs[j].net || segs[i].layer !== segs[j].layer) continue;
+        var len = Math.hypot(segs[i].b[0] - segs[i].a[0], segs[i].b[1] - segs[i].a[1]);
+        var steps = Math.max(1, Math.ceil(len / 0.3));
+        for (var k = 0; k <= steps; k++) {
+          var t = k / steps;
+          var x = segs[i].a[0] + (segs[i].b[0] - segs[i].a[0]) * t;
+          var y = segs[i].a[1] + (segs[i].b[1] - segs[i].a[1]) * t;
+          if (insideOwnCopper(x, y, segs[i].net)) continue;
+          if (segDist(segs[j].a[0], segs[j].a[1], segs[j].b[0], segs[j].b[1], x, y) - TRACE < need) {
+            push("space", "tt" + segs[i].net + ":" + segs[j].net + ":" + segs[i].layer, null);
+            break;
+          }
+        }
+      }
+    }
+    vias.forEach(function (v) {
+      if (!pointInLoop(v.x, v.y, loop) || distToLoop(v.x, v.y, loop) < VIA_PAD / 2 + 0.2 - EPS) push("edge", "ve" + v.net, null);
+      pads.forEach(function (p) {
+        if (padOnNet(p, v.net)) return;
+        if (padGapPoint(v.x, v.y, p) - VIA_PAD / 2 < need) push("space", "vp" + v.net + ":" + p.uid + ":" + p.id, { a: p.ref, b: p.label || p.id });
+      });
+      segs.forEach(function (s) {
+        if (s.net === v.net) return;
+        if (segDist(s.a[0], s.a[1], s.b[0], s.b[1], v.x, v.y) - TRACE / 2 - VIA_PAD / 2 < need) push("space", "vt" + v.net + ":" + s.net, null);
+      });
+    });
+    for (i = 0; i < vias.length; i++) {
+      for (j = i + 1; j < vias.length; j++) {
+        if (vias[i].net === vias[j].net) continue;
+        if (dist(vias[i].x, vias[i].y, vias[j].x, vias[j].y) - VIA_PAD < need) push("space", "vv" + vias[i].net + ":" + vias[j].net, null);
+      }
+    }
+    var skipped = {};
+    (doc.unrouted || []).forEach(function (u) { skipped[u.netId] = 1; });
+    doc.nets.forEach(function (net) {
+      if (skipped[net.id]) return;
+      var members = pads.filter(function (p) { return padOnNet(p, net.id) && !p.npth && !p.mechanical; });
+      if (members.length < 2) return;
+      var nodes = [];
+      members.forEach(function (p) { nodes.push({ kind: "pad", p: p }); });
+      segs.forEach(function (s) { if (s.net === net.id) nodes.push({ kind: "seg", s: s }); });
+      vias.forEach(function (v) { if (v.net === net.id) nodes.push({ kind: "via", v: v }); });
+      var parent = [];
+      for (var n = 0; n < nodes.length; n++) parent.push(n);
+      function find(a) {
+        while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+        return a;
+      }
+      function unite(a, b) {
+        var pa = find(a), pb = find(b);
+        if (pa !== pb) parent[pa] = pb;
+      }
+      for (var a = 0; a < nodes.length; a++) {
+        for (var b = a + 1; b < nodes.length; b++) {
+          var A = nodes[a], B = nodes[b], hit = false;
+          if (A.kind === "pad" && B.kind === "pad") hit = A.p.uid === B.p.uid && A.p.group === B.p.group;
+          else if (A.kind === "pad" && B.kind === "seg") hit = padGapSeg(B.s.a, B.s.b, A.p) - TRACE / 2 <= 0.08;
+          else if (B.kind === "pad" && A.kind === "seg") hit = padGapSeg(A.s.a, A.s.b, B.p) - TRACE / 2 <= 0.08;
+          else if (A.kind === "pad" && B.kind === "via") hit = padGapPoint(B.v.x, B.v.y, A.p) - VIA_PAD / 2 <= 0.08;
+          else if (B.kind === "pad" && A.kind === "via") hit = padGapPoint(A.v.x, A.v.y, B.p) - VIA_PAD / 2 <= 0.08;
+          else if (A.kind === "seg" && B.kind === "seg" && A.s.layer === B.s.layer) {
+            hit = segDist(A.s.a[0], A.s.a[1], A.s.b[0], A.s.b[1], B.s.a[0], B.s.a[1]) <= TRACE + 0.08
+              || segDist(A.s.a[0], A.s.a[1], A.s.b[0], A.s.b[1], B.s.b[0], B.s.b[1]) <= TRACE + 0.08
+              || segDist(B.s.a[0], B.s.a[1], B.s.b[0], B.s.b[1], A.s.a[0], A.s.a[1]) <= TRACE + 0.08
+              || segDist(B.s.a[0], B.s.a[1], B.s.b[0], B.s.b[1], A.s.b[0], A.s.b[1]) <= TRACE + 0.08;
+          } else if (A.kind === "seg" && B.kind === "via") hit = segDist(A.s.a[0], A.s.a[1], A.s.b[0], A.s.b[1], B.v.x, B.v.y) - TRACE / 2 - VIA_PAD / 2 <= 0.08;
+          else if (B.kind === "seg" && A.kind === "via") hit = segDist(B.s.a[0], B.s.a[1], B.s.b[0], B.s.b[1], A.v.x, A.v.y) - TRACE / 2 - VIA_PAD / 2 <= 0.08;
+          else if (A.kind === "via" && B.kind === "via") hit = dist(A.v.x, A.v.y, B.v.x, B.v.y) - VIA_PAD <= 0.08;
+          if (hit) unite(a, b);
+        }
+      }
+      var root = null, open = false;
+      nodes.forEach(function (node, idx) {
+        if (node.kind !== "pad") return;
+        var r = find(idx);
+        if (root === null) root = r;
+        else if (root !== r) open = true;
+      });
+      if (open) push("open", "open" + net.id, { net: net.name, msg: (net.name || "線路") + " 沒有接通" });
+    });
+    return errors;
+  }
+
   function check(doc) {
     var errors = [];
     var warnings = [];
-    if (!doc.routes.length && doc.nets.length) warnings.push({ code: "noroute", msg: "尚未走線" });
+    if (!doc.routes.length && doc.nets.length && !(doc.unrouted && doc.unrouted.length)) warnings.push({ code: "noroute", msg: "尚未走線" });
     doc.unrouted.forEach(function (u) {
       var net = doc.nets.filter(function (n) { return n.id === u.netId; })[0];
       errors.push({ code: "nopath", net: net ? net.name : "", from: u.from, to: u.to, msg: (net ? net.name : "線路") + " 走不到：" + u.from + " 到 " + u.to });
@@ -940,13 +1239,18 @@
     for (i = 0; i < pads.length; i++) {
       for (j = i + 1; j < pads.length; j++) {
         if (pads[i].uid === pads[j].uid) continue; /* library footprints are trusted */
-        var gap = dist(pads[i].x, pads[i].y, pads[j].x, pads[j].y) - pads[i].dia / 2 - pads[j].dia / 2;
+        var ri = pads[i].npth ? (pads[i].drill || 0) / 2 : pads[i].dia / 2;
+        var rj = pads[j].npth ? (pads[j].drill || 0) / 2 : pads[j].dia / 2;
+        var gap = dist(pads[i].x, pads[i].y, pads[j].x, pads[j].y) - ri - rj;
         var same = netOf(doc, pads[i].uid, pads[i].id) && netOf(doc, pads[i].uid, pads[i].id) === netOf(doc, pads[j].uid, pads[j].id);
         var internal = pads[i].uid === pads[j].uid && pads[i].group === pads[j].group;
-        if (gap < 0.15 && !same && !internal) {
+        if (gap < CLEAR - 0.01 && !same && !internal) {
           errors.push({ code: "close", a: pads[i].ref, b: pads[j].ref, msg: pads[i].ref + " 與 " + pads[j].ref + " 焊盤太近" });
         }
       }
+    }
+    if (doc.routes && doc.routes.length) {
+      copperAudit(doc).forEach(function (e) { errors.push(e); });
     }
     return { errors: errors, warnings: warnings, ok: errors.length === 0 };
   }
@@ -1107,6 +1411,7 @@
     var ap = new Apertures();
     var body = [];
     allPads(doc).forEach(function (p) {
+      if (p.npth) return;
       if (p.shape === "rect") {
         body.push(flash(ap.add("R", p.w, p.h), p.x, p.y));
       } else {
@@ -1131,6 +1436,7 @@
     var ap = new Apertures();
     var body = [];
     allPads(doc).forEach(function (p) {
+      if (p.npth) return;
       if (p.shape === "rect") {
         body.push(flash(ap.add("R", p.w + MASK * 2, p.h + MASK * 2), p.x, p.y));
       } else {
@@ -1144,14 +1450,56 @@
     return gerberHeader(fn, date).concat(ap.defs()).concat(body).concat("M02*").join("\n") + "\n";
   }
 
+  function clipSilk(pts, keep) {
+    if (!pts || pts.length < 2) return [];
+    function blocked(x, y) {
+      for (var i = 0; i < keep.length; i++) {
+        if (Math.hypot(x - keep[i].x, y - keep[i].y) < keep[i].r) return true;
+      }
+      return false;
+    }
+    var out = [];
+    var cur = null;
+    for (var i = 1; i < pts.length; i++) {
+      var a = pts[i - 1], b = pts[i];
+      var steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2));
+      for (var s = 0; s <= steps; s++) {
+        var t = s / steps;
+        var x = a[0] + (b[0] - a[0]) * t;
+        var y = a[1] + (b[1] - a[1]) * t;
+        if (blocked(x, y)) {
+          if (cur && cur.length > 1) out.push(cur);
+          cur = null;
+        } else {
+          if (!cur) cur = [];
+          var px = r2(x), py = r2(y);
+          if (!cur.length || cur[cur.length - 1][0] !== px || cur[cur.length - 1][1] !== py) cur.push([px, py]);
+        }
+      }
+    }
+    if (cur && cur.length > 1) out.push(cur);
+    return out;
+  }
+
   function silkFile(doc, top, date) {
     var ap = new Apertures();
     var pen = null;
     var body = [];
+    var keep = [];
+    allPads(doc).forEach(function (p) {
+      if (p.npth) return;
+      var reach = (p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2) + MASK + SILK_GAP + SILK_W / 2;
+      keep.push({ x: p.x, y: p.y, r: reach });
+    });
+    allVias(doc).forEach(function (v) {
+      keep.push({ x: v[0], y: v[1], r: VIA_PAD / 2 + MASK + SILK_GAP + SILK_W / 2 });
+    });
     function line(pts) {
-      if (!pen) pen = ap.add("C", 0.15);
-      var d = drawChain(pen, pts);
-      if (d) body.push(d);
+      if (!pen) pen = ap.add("C", SILK_W);
+      clipSilk(pts, keep).forEach(function (part) {
+        var d = drawChain(pen, part);
+        if (d) body.push(d);
+      });
     }
     if (top) {
       doc.parts.forEach(function (part) {
@@ -1235,7 +1583,7 @@
           ["G", "V", "S"].forEach(function (lb, idx) {
             var sp = rot90((idx - 1) * 2.54 - 0.35, 1.7, k);
             if (part.x + sp[0] > 0.6 && part.x + sp[0] < doc.w - 1.2 && part.y + sp[1] > 0.6 && part.y + sp[1] < doc.h - 1.2) {
-              strokeText(lb, part.x + sp[0], part.y + sp[1], 0.72).strokes.forEach(line);
+              strokeText(lb, part.x + sp[0], part.y + sp[1], SILK_H).strokes.forEach(line);
             }
           });
         } else if (spec.draw.kind === "header") {
@@ -1252,7 +1600,7 @@
             var up = p.y < 40; /* power row: label runs upward */
             var ay = up ? p.y + 1.3 : p.y - 1.3;
             if (ay < 0.5 || ay > doc.h - 0.5 || p.x < 0.6 || p.x > doc.w - 0.6) return;
-            var laid = strokeText(p.label, 0, 0, 0.68);
+            var laid = strokeText(p.label, 0, 0, SILK_H);
             laid.strokes.forEach(function (pts) {
               line(pts.map(function (pt) {
                 return up ? [r2(p.x - pt[1]), r2(ay + pt[0])] : [r2(p.x + pt[1]), r2(ay - pt[0])];
@@ -1269,7 +1617,7 @@
             var tx = part.x + off[0] - (lp.label.length * 0.35);
             var ty = part.y + off[1] - 0.35;
             if (tx > 0.6 && tx < doc.w - 2.4 && ty > 0.6 && ty < doc.h - 1.4) {
-              strokeText(lp.label, tx, ty, 0.78).strokes.forEach(line);
+              strokeText(lp.label, tx, ty, SILK_H).strokes.forEach(line);
             }
           });
         } else if (spec.draw.kind === "hole") {
@@ -1325,7 +1673,7 @@
     return gerberHeader("Profile,NP", date).concat(ap.defs()).concat(body).concat("M02*").join("\n") + "\n";
   }
 
-  function drillFile(doc, date) {
+  function drillFile(doc, date, wantNpth) {
     var tools = {};
     function add(dia, x, y) {
       var key = dia.toFixed(3);
@@ -1335,10 +1683,11 @@
       tools[key].push({ x: x, y: y, sig: sig });
     }
     allPads(doc).forEach(function (p) {
-      if (!p.drill) return; /* edge fingers have no holes */
+      if (!p.drill) return;
+      if (!!p.npth !== !!wantNpth) return;
       add(p.drill, p.x, p.y);
     });
-    allVias(doc).forEach(function (v) { add(VIA_DRILL, v[0], v[1]); });
+    if (!wantNpth) allVias(doc).forEach(function (v) { add(VIA_DRILL, v[0], v[1]); });
     var keys = Object.keys(tools).sort();
     var lines = [
       "M48",
@@ -1346,7 +1695,7 @@
       "; FORMAT={-:-/ absolute / metric / decimal}",
       "; #@! TF.CreationDate," + date,
       "; #@! TF.GenerationSoftware,Cloof,PCBStudio,0.1",
-      "; #@! TF.FileFunction,Plated,1,2,PTH",
+      "; #@! TF.FileFunction," + (wantNpth ? "NonPlated,1,2,NPTH" : "Plated,1,2,PTH"),
       "FMAT,2",
       "METRIC,TZ"
     ];
@@ -1428,8 +1777,11 @@
       ["board-F_Silkscreen.gto", silkFile(doc, true, date)],
       ["board-B_Silkscreen.gbo", silkFile(doc, false, date)],
       ["board-Edge_Cuts.gko", edgeFile(doc, date)],
-      ["board.drl", drillFile(doc, date)]
+      ["board.drl", drillFile(doc, date, false)]
     ];
+    if (allPads(doc).some(function (p) { return p.npth && p.drill; })) {
+      files.push(["board-NPTH.drl", drillFile(doc, date, true)]);
+    }
     return zipStore(files.map(function (f) {
       return { name: f[0], data: new Uint8Array(strBytes(f[1])) };
     }));
@@ -1612,13 +1964,46 @@
         if (!pin || !alive[pin.uid]) return;
         var part = findPart(out, pin.uid);
         if (!part) return;
-        var ok = partById(part.type).pads.some(function (pd) { return pd.id === pin.pad || pd.group === pin.pad; });
-        if (!ok) return;
+        var spec = partById(part.type);
+        var pd = spec.pads.filter(function (item) { return item.id === pin.pad || item.group === pin.pad; })[0];
+        if (!pd || pd.mechanical || pd.npth || spec.mechanical) return;
         net.pins.push({ uid: pin.uid, pad: pin.pad });
       });
       if (net.pins.length >= 2) out.nets.push(net);
     });
     if (!out.parts.length) return null;
+    /* v2 and earlier mis-labeled the UNO ICSP holes. Move saved pin ids onto
+       the holes that match the signal the student saw on the silkscreen. */
+    if ((Number(doc.version) || 0) < 3) {
+      var icspMap = { I1: "I4", I2: "I1", I3: "I3", I4: "I6", I5: "I5", I6: "I2" };
+      out.nets.forEach(function (n) {
+        n.pins.forEach(function (pin) {
+          var part = findPart(out, pin.uid);
+          if (part && part.type === "uno" && icspMap[pin.pad]) pin.pad = icspMap[pin.pad];
+        });
+      });
+    }
+    out.nets.forEach(function (n) {
+      var seenPin = {};
+      n.pins = n.pins.filter(function (pin) {
+        var key = pin.uid + ":" + pin.pad;
+        if (seenPin[key]) return false;
+        seenPin[key] = 1;
+        return true;
+      });
+    });
+    out.nets = out.nets.filter(function (n) { return n.pins.length >= 2; });
+    var seqN = Math.max(1, Number(out.seq) || 1);
+    out.parts.forEach(function (p) {
+      var mp = /^p(\d+)$/.exec(p.uid);
+      if (mp) seqN = Math.max(seqN, Number(mp[1]) + 1);
+    });
+    out.nets.forEach(function (n) {
+      var mn = /^n(\d+)$/.exec(n.id);
+      if (mn) seqN = Math.max(seqN, Number(mn[1]) + 1);
+    });
+    out.seq = seqN;
+    out.version = 3;
     return out;
   }
 

@@ -117,3 +117,216 @@ if (!stacked || !PCB.check(stacked).ok) {
   process.exit(1);
 }
 console.log("all tests pass");
+
+function fail(msg) {
+  console.log(msg);
+  process.exit(1);
+}
+function unzip(u8) {
+  var files = {};
+  var i = 0;
+  function u16(o) { return u8[o] | (u8[o + 1] << 8); }
+  function u32(o) { return (u8[o] | (u8[o + 1] << 8) | (u8[o + 2] << 16) | (u8[o + 3] << 24)) >>> 0; }
+  while (i + 30 < u8.length && u32(i) === 0x04034b50) {
+    var method = u16(i + 8);
+    var comp = u32(i + 18);
+    var nameLen = u16(i + 26);
+    var extra = u16(i + 28);
+    var name = Buffer.from(u8.slice(i + 30, i + 30 + nameLen)).toString();
+    var start = i + 30 + nameLen + extra;
+    if (method !== 0) fail("zip stored method expected for " + name);
+    files[name] = Buffer.from(u8.slice(start, start + comp)).toString("latin1");
+    i = start + comp;
+  }
+  return files;
+}
+function assertGerber(doc, label) {
+  var files = unzip(PCB.exportZip(doc));
+  ["board-F_Cu.gtl", "board-B_Cu.gbl", "board-F_Mask.gts", "board-B_Mask.gbs", "board-F_Silkscreen.gto", "board-B_Silkscreen.gbo", "board-Edge_Cuts.gko", "board.drl"].forEach(function (name) {
+    if (!files[name]) fail(label + " missing " + name);
+    if (files[name].indexOf("%FSLAX46Y46*%") < 0 && name !== "board.drl") fail(label + " format " + name);
+    if (name !== "board.drl" && files[name].indexOf("M02*") < 0) fail(label + " no M02 " + name);
+  });
+  if (files["board.drl"].indexOf("M48") < 0 || files["board.drl"].indexOf("METRIC,TZ") < 0) fail(label + " drill header");
+  if (files["board.drl"].indexOf("Plated,1,2,PTH") < 0) fail(label + " drill not plated");
+  var pads = [];
+  doc.parts.forEach(function (p) { PCB.worldPads(p).forEach(function (q) { pads.push(q); }); });
+  function gnum(mm) { return String(Math.round(mm * 1e6)); }
+  pads.forEach(function (p) {
+    if (p.npth) {
+      var hit = "X" + gnum(p.x) + "Y" + gnum(p.y) + "D03*";
+      if (files["board-F_Cu.gtl"].indexOf(hit) >= 0) fail(label + " npth copper " + p.id);
+      var drill = "X" + p.x.toFixed(3) + "Y" + p.y.toFixed(3);
+      if (!files["board-NPTH.drl"] || files["board-NPTH.drl"].indexOf(drill) < 0) fail(label + " npth drill " + drill);
+      if (files["board.drl"].indexOf(drill) >= 0) fail(label + " npth in plated drill " + drill);
+      return;
+    }
+    var flash = "X" + gnum(p.x) + "Y" + gnum(p.y) + "D03*";
+    if (files["board-F_Cu.gtl"].indexOf(flash) < 0 || files["board-B_Cu.gbl"].indexOf(flash) < 0) fail(label + " pad not on both copper " + p.ref + p.id);
+    if (p.drill) {
+      var drill = "X" + p.x.toFixed(3) + "Y" + p.y.toFixed(3);
+      if (files["board.drl"].indexOf(drill) < 0) fail(label + " missing drill " + drill);
+    }
+  });
+  (doc.routes || []).forEach(function (r) {
+    (r.vias || []).forEach(function (v) {
+      var flash = "X" + gnum(v[0]) + "Y" + gnum(v[1]) + "D03*";
+      if (files["board-F_Cu.gtl"].indexOf(flash) < 0 || files["board-B_Cu.gbl"].indexOf(flash) < 0) fail(label + " via copper");
+      if (files["board.drl"].indexOf("X" + v[0].toFixed(3) + "Y" + v[1].toFixed(3)) < 0) fail(label + " via drill");
+    });
+  });
+  var edge = files["board-Edge_Cuts.gko"];
+  PCB.outlineLoops(doc)[0].forEach(function (pt) {
+    if (edge.indexOf("X" + gnum(pt[0]) + "Y" + gnum(pt[1])) < 0) fail(label + " outline " + pt);
+  });
+  return files;
+}
+
+["led", "header", "ubit", "uno"].forEach(function (id) {
+  var doc = PCB.template(id);
+  PCB.route(doc);
+  var report = PCB.check(doc);
+  if (!report.ok) fail(id + " recheck " + JSON.stringify(report.errors));
+  var files = assertGerber(doc, id);
+  if (id === "uno" || id === "ubit") {
+    if (!files["board-NPTH.drl"] || files["board-NPTH.drl"].indexOf("NonPlated,1,2,NPTH") < 0) fail(id + " npth file");
+  } else if (files["board-NPTH.drl"]) fail(id + " unexpected npth");
+});
+
+var icsp = PCB.worldPads(PCB.template("uno").parts[0]).filter(function (p) { return p.id.charAt(0) === "I"; });
+var expect = { I1: "MISO", I2: "SCK", I3: "RESET", I4: "5V", I5: "MOSI", I6: "GND" };
+icsp.forEach(function (p) {
+  if (p.group !== expect[p.id]) fail("ICSP " + p.id + " is " + p.group);
+});
+var gnd = icsp.filter(function (p) { return p.group === "GND"; })[0];
+if (!gnd || gnd.shape !== "rect" || Math.abs(gnd.x - 66.17) > 0.02 || Math.abs(gnd.y - 25.4) > 0.02) fail("ICSP GND pad " + JSON.stringify(gnd));
+
+var legacyIcsp = PCB.sanitize({
+  version: 2,
+  name: "UNO 小燈",
+  w: 68.58,
+  h: 53.34,
+  outline: "uno",
+  parts: [{ uid: "p1", type: "uno", x: 0, y: 0, rot: 0, ref: "U1" }],
+  nets: [{ id: "n1", name: "接地", pins: [{ uid: "p1", pad: "I4" }, { uid: "p1", pad: "D4" }] }]
+});
+if (!legacyIcsp || legacyIcsp.version !== 3) fail("version bump");
+var moved = legacyIcsp.nets[0].pins.filter(function (p) { return p.pad === "I6"; });
+if (moved.length !== 1) fail("ICSP GND not remapped " + JSON.stringify(legacyIcsp.nets));
+if (legacyIcsp.nets[0].pins.some(function (p) { return p.pad === "I4"; })) fail("old I4 still in net");
+
+var seqDoc = PCB.sanitize({
+  name: "序號",
+  w: 70,
+  h: 45,
+  parts: [
+    { uid: "p5", type: "led", x: 20, y: 20, rot: 0, ref: "D1" },
+    { uid: "p2", type: "res", x: 45, y: 20, rot: 0, ref: "R1" }
+  ],
+  nets: [{ id: "n9", name: "線路", pins: [{ uid: "p5", pad: "A" }, { uid: "p2", pad: "1" }] }]
+});
+if (!seqDoc || seqDoc.seq < 10) fail("seq not healed " + (seqDoc && seqDoc.seq));
+var added = PCB.addPart(seqDoc, "cap", 60, 30);
+if (added.uid === "p5" || added.uid === "p2") fail("uid collision " + added.uid);
+
+var mech = PCB.blank("孔");
+var hole = PCB.addPart(mech, "hole", 15, 15);
+var ledM = PCB.addPart(mech, "led", 30, 20);
+if (PCB.connect(mech, hole.uid, "M", ledM.uid, "A") !== null) fail("hole should not connect");
+var healed = PCB.sanitize({
+  version: 3,
+  name: "孔",
+  w: 70,
+  h: 45,
+  parts: [
+    { uid: "p1", type: "hole", x: 15, y: 15, rot: 0, ref: "H1" },
+    { uid: "p2", type: "led", x: 30, y: 20, rot: 0, ref: "D1" },
+    { uid: "p3", type: "res", x: 50, y: 20, rot: 0, ref: "R1" }
+  ],
+  nets: [{ id: "n1", name: "x", pins: [{ uid: "p1", pad: "M" }, { uid: "p2", pad: "A" }, { uid: "p3", pad: "1" }] }]
+});
+if (!healed || healed.nets.length !== 1) fail("mechanical pin not dropped");
+if (healed.nets[0].pins.some(function (p) { return p.uid === "p1"; })) fail("hole pin survived");
+
+var cross = PCB.blank("交叉");
+cross.w = 60;
+cross.h = 40;
+var ha = PCB.addPart(cross, "hdr4", 10.16, 20);
+var hb = PCB.addPart(cross, "hdr4", 48.26, 20);
+PCB.connect(cross, ha.uid, "1", hb.uid, "4");
+PCB.connect(cross, ha.uid, "2", hb.uid, "3");
+PCB.connect(cross, ha.uid, "3", hb.uid, "2");
+PCB.connect(cross, ha.uid, "4", hb.uid, "1");
+PCB.route(cross);
+var crossReport = PCB.check(cross);
+if (!crossReport.ok || cross.unrouted.length) fail("cross route " + JSON.stringify(crossReport.errors) + " unrouted " + cross.unrouted.length);
+if (!cross.routes.some(function (r) { return (r.vias || []).length; })) fail("crossing headers should need a via");
+
+var notch = PCB.template("uno");
+PCB.route(notch);
+notch.routes[0].segs.push({ layer: 0, pts: [[67.2, 0.4], [67.5, 0.8]] });
+var notchReport = PCB.check(notch);
+if (!notchReport.errors.some(function (e) { return e.code === "edge"; })) fail("notch copper not flagged");
+
+var ubitPads = PCB.worldPads(PCB.template("ubit").parts[0]);
+var gndPad = ubitPads.filter(function (p) { return p.id === "GND"; })[0];
+var post = ubitPads.filter(function (p) { return p.id === "M2"; })[0];
+if (!post.npth) fail("locating post should be unplated");
+var postGap = Math.hypot(gndPad.x - post.x, gndPad.y - post.y) - gndPad.dia / 2 - post.drill / 2;
+if (postGap < 0.2) fail("ubit post clearance " + postGap);
+
+console.log("extended tests pass");
+
+if (PCB.VIA_PAD !== 1.1 || PCB.CLEAR !== 0.2 || PCB.TRACE !== 0.3 || PCB.VIA_DRILL !== 0.6) {
+  fail("fab constants drifted: via " + PCB.VIA_PAD + " clear " + PCB.CLEAR);
+}
+
+function gerberMoves(text) {
+  var pts = [];
+  var re = /X(-?\d+)Y(-?\d+)D0([123])\*/g;
+  var m, cur = null;
+  while ((m = re.exec(text))) {
+    var x = Number(m[1]) / 1e6, y = Number(m[2]) / 1e6;
+    if (m[3] === "2") cur = [x, y];
+    else if (m[3] === "1") {
+      if (cur) pts.push(cur);
+      pts.push([x, y]);
+      cur = [x, y];
+    } else pts.push([x, y]);
+  }
+  return pts;
+}
+function silkGap(doc) {
+  var files = unzip(PCB.exportZip(doc));
+  var silk = files["board-F_Silkscreen.gto"];
+  if (silk.indexOf("C,0.160000") < 0) fail("silk stroke under JLCPCB 0.15 mm floor");
+  var pads = [];
+  doc.parts.forEach(function (part) {
+    PCB.worldPads(part).forEach(function (p) {
+      if (p.npth) return;
+      pads.push(p);
+    });
+  });
+  (doc.routes || []).forEach(function (r) {
+    (r.vias || []).forEach(function (v) {
+      pads.push({ x: v[0], y: v[1], dia: PCB.VIA_PAD, ref: "via" });
+    });
+  });
+  var worst = 1e9, where = "";
+  gerberMoves(silk).forEach(function (pt) {
+    pads.forEach(function (p) {
+      var rad = p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2;
+      var gap = Math.hypot(pt[0] - p.x, pt[1] - p.y) - rad - 0.08;
+      if (gap < worst) { worst = gap; where = (p.ref || "") + (p.id || ""); }
+    });
+  });
+  return { worst: worst, where: where };
+}
+["led", "uno", "ubit"].forEach(function (id) {
+  var doc = PCB.template(id);
+  PCB.route(doc);
+  var g = silkGap(doc);
+  /* Ink edge versus pad copper. JLCPCB asks for ≥ 0.15 mm; sampling can sit a hair inside the keep-out. */
+  if (g.worst < 0.12) fail(id + " silk on pad " + g.where + " gap " + g.worst.toFixed(3));
+});
+console.log("silk clearance ok");
