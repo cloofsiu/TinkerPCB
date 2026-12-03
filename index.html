@@ -473,6 +473,7 @@
     order4: ["看他們的預覽。兩層的線交叉，不一定是短路。", "Look at their preview. Lines on two layers can cross without being a short."],
     order5: ["這個草稿不代付款，也不代下單。", "This draft does not pay or place the order for you."],
     downloaded: ["已下載製板檔", "Files downloaded"],
+    downloadedBad: ["已下載，但檢查未過，不要落單。", "Downloaded, but the check failed. Do not order."],
     loaded: ["已載入例子", "Example loaded"],
     preparing: ["準備檔案", "Preparing"],
     off: ["超出板邊", "is off the board"],
@@ -2308,8 +2309,14 @@ var mainEl = document.querySelector("main");
       a.download = (safe || "board") + "-jlc.zip";
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1500);
-      toast(t("downloaded"));
-      showTab("fab");
+      var report = PCB.check(doc);
+      if (report.ok) {
+        toast(t("downloaded"));
+        showTab("fab");
+      } else {
+        toast(t("downloadedBad"));
+        showTab("drc");
+      }
     } catch (err) {
       setStatus(t("dlFail"));
     }

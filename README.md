@@ -30,7 +30,8 @@
   - Dropping the Arduino UNO socket sets the board to the official UNO R3 shield outline (`68.58 × 53.34mm`) with Power, Analog, Digital, and ICSP headers. ICSP names match the Arduino shield footprint (MISO, SCK, RESET / 5V, MOSI, GND). Mounting holes are unplated `Ø3.2mm`.
 - **2-Layer Auto-Router & Design Rule Check (DRC)**
   - `0.50mm` grid Dijkstra router with `0.30mm` trace width, `0.20mm` clearance, and `0.60mm / 1.10mm` vias. Vias keep that clearance to pads, traces, and other vias, and copper stays inside the real outline (including the UNO notch).
-  - DRC checks out-of-bounds parts, footprint overlaps, pad clearance, unrouted nets (dashed airwires), trace and via shorts, and copper past the board edge. Undo and redo cover placement and wiring.
+  - DRC checks out-of-bounds parts, footprint overlaps, pad clearance, unrouted nets (dashed airwires), trace and via shorts, and copper past the board edge. Undo and redo cover placement and wiring. If the check fails, the download still saves a zip so a teacher can look, and the app says not to order.
+  - Silkscreen text is at least `1.0mm` tall with a `0.16mm` stroke, kept off the pads, which is what a standard JLCPCB legend can print.
 - **Bilingual Interface (`繁體中文` / `English`)**
   - Toggle between Traditional Chinese and English anytime, or link directly with `?lang=en`.
   - URL parameters for classroom templates: `?tpl=led`, `?tpl=header`, `?tpl=ubit`, `?tpl=uno`, `?tpl=blank`, and `?mode=flat`.
@@ -58,7 +59,7 @@ node test-pcb.js
 4. **micro:bit 手焊引出與 Arduino UNO Shield**：
    - **micro:bit**：21 個有效訊號以交錯直插焊盤引出，方便手焊。外殼尺寸參考 `4UCON 17809`（`56.8 × 8.8mm`）。這不是該插座 `1.27mm`、80 腳的原廠焊盤，不能把原廠母座直接焊上去。
    - **Arduino UNO 插座**：自動將電路板外框轉換為官方 R3 Shield 尺寸與腳位。ICSP 腳名跟官方擴展板一致，四個安裝孔是不鍍孔的 `Ø3.2mm`。
-5. **一鍵匯出製板檔**：直接下載包含頂底銅層、阻焊層、絲印層、板邊及鑽孔檔的 `.zip`，可直接上傳至 JLCPCB 等板廠預覽及製作。
+5. **一鍵匯出製板檔**：直接下載包含頂底銅層、阻焊層、絲印層、板邊及鑽孔檔的 `.zip`。絲印字高至少 `1.0mm`、線寬 `0.16mm`，並避開焊盤。檢查未過時仍可下載給老師查看，但畫面會寫明不要落單。上傳前請用板廠預覽再確認一次。
 
 ---
 

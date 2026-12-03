@@ -15,6 +15,12 @@
   var VIA_DRILL = 0.6;
   var VIA_PAD = 1.1;
   var MASK = 0.05;
+  /* JLCPCB standard legend: stroke ≥ 0.15 mm, character height ≥ 1.0 mm,
+     and ink at least 0.15 mm clear of a pad. 0.16 mm stays above the floor
+     after rounding. https://jlcpcb.com/capabilities */
+  var SILK_W = 0.16;
+  var SILK_H = 1.0;
+  var SILK_GAP = 0.15;
 
   function r2(n) { return Math.round(n * 100) / 100; }
   function snap(n) { return r2(Math.round(n / 1.27) * 1.27); }
@@ -1482,12 +1488,14 @@
     var keep = [];
     allPads(doc).forEach(function (p) {
       if (p.npth) return;
-      var r = (p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2) + MASK + 0.1;
-      keep.push({ x: p.x, y: p.y, r: r });
+      var reach = (p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2) + MASK + SILK_GAP + SILK_W / 2;
+      keep.push({ x: p.x, y: p.y, r: reach });
     });
-    allVias(doc).forEach(function (v) { keep.push({ x: v[0], y: v[1], r: VIA_PAD / 2 + MASK + 0.1 }); });
+    allVias(doc).forEach(function (v) {
+      keep.push({ x: v[0], y: v[1], r: VIA_PAD / 2 + MASK + SILK_GAP + SILK_W / 2 });
+    });
     function line(pts) {
-      if (!pen) pen = ap.add("C", 0.15);
+      if (!pen) pen = ap.add("C", SILK_W);
       clipSilk(pts, keep).forEach(function (part) {
         var d = drawChain(pen, part);
         if (d) body.push(d);
@@ -1575,7 +1583,7 @@
           ["G", "V", "S"].forEach(function (lb, idx) {
             var sp = rot90((idx - 1) * 2.54 - 0.35, 1.7, k);
             if (part.x + sp[0] > 0.6 && part.x + sp[0] < doc.w - 1.2 && part.y + sp[1] > 0.6 && part.y + sp[1] < doc.h - 1.2) {
-              strokeText(lb, part.x + sp[0], part.y + sp[1], 0.72).strokes.forEach(line);
+              strokeText(lb, part.x + sp[0], part.y + sp[1], SILK_H).strokes.forEach(line);
             }
           });
         } else if (spec.draw.kind === "header") {
@@ -1592,7 +1600,7 @@
             var up = p.y < 40; /* power row: label runs upward */
             var ay = up ? p.y + 1.3 : p.y - 1.3;
             if (ay < 0.5 || ay > doc.h - 0.5 || p.x < 0.6 || p.x > doc.w - 0.6) return;
-            var laid = strokeText(p.label, 0, 0, 0.68);
+            var laid = strokeText(p.label, 0, 0, SILK_H);
             laid.strokes.forEach(function (pts) {
               line(pts.map(function (pt) {
                 return up ? [r2(p.x - pt[1]), r2(ay + pt[0])] : [r2(p.x + pt[1]), r2(ay - pt[0])];
@@ -1609,7 +1617,7 @@
             var tx = part.x + off[0] - (lp.label.length * 0.35);
             var ty = part.y + off[1] - 0.35;
             if (tx > 0.6 && tx < doc.w - 2.4 && ty > 0.6 && ty < doc.h - 1.4) {
-              strokeText(lp.label, tx, ty, 0.78).strokes.forEach(line);
+              strokeText(lp.label, tx, ty, SILK_H).strokes.forEach(line);
             }
           });
         } else if (spec.draw.kind === "hole") {

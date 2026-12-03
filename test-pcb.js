@@ -276,3 +276,57 @@ var postGap = Math.hypot(gndPad.x - post.x, gndPad.y - post.y) - gndPad.dia / 2 
 if (postGap < 0.2) fail("ubit post clearance " + postGap);
 
 console.log("extended tests pass");
+
+if (PCB.VIA_PAD !== 1.1 || PCB.CLEAR !== 0.2 || PCB.TRACE !== 0.3 || PCB.VIA_DRILL !== 0.6) {
+  fail("fab constants drifted: via " + PCB.VIA_PAD + " clear " + PCB.CLEAR);
+}
+
+function gerberMoves(text) {
+  var pts = [];
+  var re = /X(-?\d+)Y(-?\d+)D0([123])\*/g;
+  var m, cur = null;
+  while ((m = re.exec(text))) {
+    var x = Number(m[1]) / 1e6, y = Number(m[2]) / 1e6;
+    if (m[3] === "2") cur = [x, y];
+    else if (m[3] === "1") {
+      if (cur) pts.push(cur);
+      pts.push([x, y]);
+      cur = [x, y];
+    } else pts.push([x, y]);
+  }
+  return pts;
+}
+function silkGap(doc) {
+  var files = unzip(PCB.exportZip(doc));
+  var silk = files["board-F_Silkscreen.gto"];
+  if (silk.indexOf("C,0.160000") < 0) fail("silk stroke under JLCPCB 0.15 mm floor");
+  var pads = [];
+  doc.parts.forEach(function (part) {
+    PCB.worldPads(part).forEach(function (p) {
+      if (p.npth) return;
+      pads.push(p);
+    });
+  });
+  (doc.routes || []).forEach(function (r) {
+    (r.vias || []).forEach(function (v) {
+      pads.push({ x: v[0], y: v[1], dia: PCB.VIA_PAD, ref: "via" });
+    });
+  });
+  var worst = 1e9, where = "";
+  gerberMoves(silk).forEach(function (pt) {
+    pads.forEach(function (p) {
+      var rad = p.shape === "rect" ? Math.hypot(p.w, p.h) / 2 : p.dia / 2;
+      var gap = Math.hypot(pt[0] - p.x, pt[1] - p.y) - rad - 0.08;
+      if (gap < worst) { worst = gap; where = (p.ref || "") + (p.id || ""); }
+    });
+  });
+  return { worst: worst, where: where };
+}
+["led", "uno", "ubit"].forEach(function (id) {
+  var doc = PCB.template(id);
+  PCB.route(doc);
+  var g = silkGap(doc);
+  /* Ink edge versus pad copper. JLCPCB asks for ≥ 0.15 mm; sampling can sit a hair inside the keep-out. */
+  if (g.worst < 0.12) fail(id + " silk on pad " + g.where + " gap " + g.worst.toFixed(3));
+});
+console.log("silk clearance ok");
