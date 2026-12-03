@@ -174,45 +174,80 @@
     });
     sides.sort(function (a, b) { return a.depth - b.depth; });
     sides.forEach(function (f) { drawFace(ctx, cam, doc, cx, cy, f); });
-    fill(ctx, loop.map(function (pt) { return pp(pt[0], pt[1], t); }), top);
+    var showBottom = Math.cos(cam.pitch) < 0;
+    if (showBottom) {
+      fill(ctx, loop.map(function (pt) { return pp(pt[0], pt[1], 0); }), mix(top, 0.72));
+    } else {
+      fill(ctx, loop.map(function (pt) { return pp(pt[0], pt[1], t); }), top);
+    }
 
     var sample = pp(10, 10, t);
     var sample2 = pp(11, 10, t);
     var pxmm = Math.max(1.5, Math.hypot(sample2.sx - sample.sx, sample2.sy - sample.sy));
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "#f0c14a";
-    ctx.lineWidth = Math.max(2.5, pxmm * 1.05);
-    (doc.routes || []).forEach(function (r) {
-      (r.segs || []).forEach(function (seg) {
-        if (seg.layer !== 0 || !seg.pts || seg.pts.length < 2) return;
-        ctx.beginPath();
-        seg.pts.forEach(function (pt, i) {
-          var q = pp(pt[0], pt[1], t + 0.15);
-          if (i === 0) ctx.moveTo(q.sx, q.sy);
-          else ctx.lineTo(q.sx, q.sy);
+    function strokeLayer(layer, z, color) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2.5, pxmm * (PCB && PCB.TRACE ? PCB.TRACE : 0.3));
+      (doc.routes || []).forEach(function (r) {
+        (r.segs || []).forEach(function (seg) {
+          if (seg.layer !== layer || !seg.pts || seg.pts.length < 2) return;
+          ctx.beginPath();
+          seg.pts.forEach(function (pt, i) {
+            var q = pp(pt[0], pt[1], z);
+            if (i === 0) ctx.moveTo(q.sx, q.sy);
+            else ctx.lineTo(q.sx, q.sy);
+          });
+          ctx.stroke();
         });
-        ctx.stroke();
+        if (layer !== 0) return;
+        (r.vias || []).forEach(function (v) {
+          var c = pp(v[0], v[1], showBottom ? -0.2 : t + 0.2);
+          ctx.beginPath();
+          ctx.arc(c.sx, c.sy, Math.max(3, pxmm * 0.55), 0, Math.PI * 2);
+          ctx.fillStyle = "#e6c98a";
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(c.sx, c.sy, Math.max(1.5, pxmm * 0.3), 0, Math.PI * 2);
+          ctx.fillStyle = "#1c2420";
+          ctx.fill();
+        });
       });
-    });
+    }
+    if (showBottom) strokeLayer(1, -0.2, "#9a7430");
+    else strokeLayer(0, t + 0.15, "#f0c14a");
 
     if (PCB) {
       doc.parts.forEach(function (part) {
         PCB.worldPads(part).forEach(function (pad) {
-          var c = pp(pad.x, pad.y, t + 0.2);
+          var z = showBottom ? -0.2 : t + 0.2;
+          var c = pp(pad.x, pad.y, z);
+          if (pad.npth) {
+            ctx.beginPath();
+            ctx.arc(c.sx, c.sy, Math.max(2, (pad.drill / 2) * pxmm), 0, Math.PI * 2);
+            ctx.fillStyle = "#1c2420";
+            ctx.fill();
+            return;
+          }
           if (pad.shape === "rect") {
             fill(ctx, [
-              pp(pad.x - pad.w / 2, pad.y - pad.h / 2, t + 0.2),
-              pp(pad.x + pad.w / 2, pad.y - pad.h / 2, t + 0.2),
-              pp(pad.x + pad.w / 2, pad.y + pad.h / 2, t + 0.2),
-              pp(pad.x - pad.w / 2, pad.y + pad.h / 2, t + 0.2)
-            ], [240, 193, 74]);
+              pp(pad.x - pad.w / 2, pad.y - pad.h / 2, z),
+              pp(pad.x + pad.w / 2, pad.y - pad.h / 2, z),
+              pp(pad.x + pad.w / 2, pad.y + pad.h / 2, z),
+              pp(pad.x - pad.w / 2, pad.y + pad.h / 2, z)
+            ], showBottom ? [154, 116, 48] : [240, 193, 74]);
+            if (pad.drill) {
+              ctx.beginPath();
+              ctx.arc(c.sx, c.sy, Math.max(1.5, (pad.drill / 2) * pxmm), 0, Math.PI * 2);
+              ctx.fillStyle = "#1c2420";
+              ctx.fill();
+            }
             return;
           }
           var rr = Math.max(3, (pad.dia / 2) * pxmm);
           ctx.beginPath();
           ctx.arc(c.sx, c.sy, rr, 0, Math.PI * 2);
-          ctx.fillStyle = "#f0c14a";
+          ctx.fillStyle = showBottom ? "#9a7430" : "#f0c14a";
           ctx.fill();
           if (!pad.drill) return;
           ctx.beginPath();
@@ -295,10 +330,11 @@
       }
       var depth = 0;
       faces.forEach(function (f) { depth += f.depth; });
-      bodies.push({ faces: faces, depth: faces.length ? depth / faces.length : 0 });
+      bodies.push({ faces: faces, depth: faces.length ? depth / faces.length : 0, under: part.type === "uno" });
     });
     bodies.sort(function (a, b) { return a.depth - b.depth; });
     bodies.forEach(function (body) {
+      if (showBottom && !body.under) return;
       body.faces.sort(function (a, b) { return a.depth - b.depth; });
       body.faces.forEach(function (f) { drawFace(ctx, cam, doc, cx, cy, f); });
     });

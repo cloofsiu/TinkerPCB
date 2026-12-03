@@ -297,6 +297,7 @@
     <div class="grow"></div>
     <button type="button" id="lang" aria-pressed="false">English</button>
     <button type="button" id="undo" disabled data-i18n="undo">還原</button>
+    <button type="button" id="redo" disabled data-i18n="redo">重做</button>
     <button type="button" class="primary" id="download" data-i18n="download">下載製板檔</button>
   </header>
   <div class="work">
@@ -317,7 +318,7 @@
     <main>
       <canvas id="board" tabindex="0" aria-label="電路板"></canvas>
       <canvas id="board3d" aria-label="電路板立體圖"></canvas>
-      <div class="coach" aria-hidden="true">
+      <div class="coach" role="navigation" aria-label="四步">
         <span id="coach-1" data-i18n="step1">1 拖圖上板</span>
         <span id="coach-2" data-i18n="step2">2 點兩個腳</span>
         <span id="coach-3" data-i18n="step3">3 睇立體</span>
@@ -361,8 +362,8 @@
   </footer>
 </div>
 <div id="toast" role="status"></div>
-<script src="pcb-engine.js?v=2"></script>
-<script src="pcb-view3d.js?v=2"></script>
+<script src="pcb-engine.js?v=3"></script>
+<script src="pcb-view3d.js?v=3"></script>
 <script type="importmap">
 {"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
 </script>
@@ -381,6 +382,7 @@
     width: ["寬 mm", "W mm"],
     height: ["高 mm", "H mm"],
     undo: ["還原", "Undo"],
+    redo: ["重做", "Redo"],
     download: ["下載製板檔", "Download files"],
     examples: ["例子", "Examples"],
     tplLed: ["LED 小燈", "LED light"],
@@ -432,7 +434,7 @@
     nick_hole: ["M3 螺絲孔", "M3 Hole"],
     tip_hole: ["Ø3.2mm 鎖銅柱", "3.2mm mounting hole"],
     nick_ubit: ["micro:bit 座", "micro:bit Socket"],
-    tip_ubit: ["焊接母座，直插 micro:bit", "Solder socket, plug micro:bit in"],
+    tip_ubit: ["21 腳手焊引出", "21 hand-solder pins"],
     nick_uno: ["UNO Shield", "Arduino UNO"],
     tip_uno: ["疊上 UNO 變擴展板", "Stacks on UNO as a shield"],
     tplUno: ["UNO 小燈", "UNO light"],
@@ -444,7 +446,7 @@
     val_白: ["白", "White"],
     noRoom: ["板上沒有空位", "No empty spot"],
     noFit: ["這個位置放不下", "It does not fit there"],
-    orbit: ["拖來轉一轉。要改圖先按平面。正面會望落塊板上面。", "Drag to turn. Tap Flat to change parts. Front looks down on the top."],
+    orbit: ["拖來轉一轉，翻到底可以看底層銅。要改圖先按平面。", "Drag to turn. Flip underneath to see the bottom copper. Tap Flat to edit."],
     wired: ["已接線", "Connected"],
     pick2: ["再點另一個腳。Esc 取消。", "Tap another foot. Esc cancels."],
     foot: ["腳", "foot"],
@@ -464,7 +466,7 @@
     green: ["綠", "Green"],
     black: ["黑", "Black"],
     white: ["白", "White"],
-    limits: ["全部採用直插（THT）手焊封裝：micro:bit 採用標準直插母座（4UCON / Kitronik 雙排交錯焊腳），焊接母座後將 micro:bit 垂直插落卡槽；CR2032 電池座腳距為 20.32mm（BS-7 / Keystone）。落單前請核對實物方向。", "All footprints are hand-solder THT: the micro:bit socket uses the standard staggered THT edge-connector socket (solder the socket onto the PCB, then plug the micro:bit upright into the slot); CR2032 holder pitch is 20.32 mm."],
+    limits: ["全部採用直插（THT）手焊封裝。micro:bit 零件是 21 個訊號的手焊交錯焊盤，外殼尺寸參考 4UCON 17809（56.8 × 8.8mm），但不是該插座 1.27mm、80 腳的原廠焊盤，不能直接把原廠母座焊上去。CR2032 電池座腳距為 20.32mm（BS-7 / Keystone）。落單前請核對實物方向。", "All footprints are hand-solder THT. The micro:bit part is a 21-signal staggered breakout; the body size follows the 4UCON 17809 housing (56.8 × 8.8 mm), but it is not that socket's 1.27 mm 80-pin land pattern, so the factory socket will not fit these pads. CR2032 holder pitch is 20.32 mm. Check the real part before you order."],
     order1: ["按右上角下載製板檔。壓縮檔只有製板需要的檔。", "Tap Download files. The zip has only the factory files."],
     order2: ["打開 jlcpcb.com，按 Order now，上傳這個 zip。", "Open jlcpcb.com, tap Order now, and upload the zip."],
     order3: ["選 2 層、1.6mm、1oz、噴錫、5 片。顏色在網站選。", "Choose 2 layers, 1.6 mm, 1 oz, HASL, 5 boards. Pick the colour on their site."],
@@ -477,7 +479,11 @@
     hit: ["相撞", "overlap"],
     close: ["腳太近", "feet are too close"],
     nopath: ["走不到線", "cannot connect"],
-    noroute: ["尚未走線", "Not routed yet"]
+    noroute: ["尚未走線", "Not routed yet"],
+    space: ["銅距不足", "copper is too close"],
+    open: ["沒有接通", "is not connected"],
+    edge: ["銅線超出板邊", "copper leaves the board"],
+    err: ["出錯：", "Error: "]
   };
   var NET_EN = {
     "電池正極": "Battery plus",
@@ -511,6 +517,9 @@
     if (e.code === "close") return e.a + " / " + e.b + " " + t("close");
     if (e.code === "nopath") return (e.net || "") + " " + t("nopath") + ": " + e.from + " → " + e.to;
     if (e.code === "noroute") return t("noroute");
+    if (e.code === "space") return (e.a ? e.a + (e.b ? " · " + e.b + " " : " ") : "") + t("space");
+    if (e.code === "open") return (e.net ? e.net + " " : "") + t("open");
+    if (e.code === "edge") return t("edge");
     return e.msg;
   }
   /* ---- Three.js WebGL 3D view (KiCad/EasyEDA style: real depth buffer,
@@ -721,7 +730,7 @@
           var dx = bx - ax, dz = bz - az;
           var len = Math.hypot(dx, dz);
           if (len < 0.01) continue;
-          var m = box(len + 0.3, 0.09, 0.36, mat, (ax + bx) / 2, y, (az + bz) / 2);
+          var m = box(len + 0.3, 0.09, PCB.TRACE, mat, (ax + bx) / 2, y, (az + bz) / 2);
           m.rotation.y = Math.atan2(-dz, dx);
           g.add(m);
         }
@@ -737,9 +746,14 @@
     doc.parts.forEach(function (part) {
       PCB.worldPads(part).forEach(function (p) {
         var x = p.x, z = h - p.y;
+        if (p.npth) {
+          if (p.drill) g.add(cyl(p.drill / 2, 1.8, M.dark, x, -0.8, z));
+          return;
+        }
         if (p.shape === "rect") {
           g.add(box(p.w, 0.1, p.h, M.gold, x, 0.05, z));
           g.add(box(p.w, 0.1, p.h, M.copperB, x, -1.65, z));
+          if (p.drill) g.add(cyl(Math.max(0.2, p.drill / 2), 1.8, M.dark, x, -0.8, z));
           return;
         }
         g.add(cyl(p.dia / 2, 0.12, M.gold, x, 0.06, z));
@@ -971,6 +985,8 @@
     var langBtn = document.getElementById("lang");
     langBtn.textContent = lang === "en" ? "中文" : "English";
     langBtn.setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    var coachNav = document.querySelector(".coach");
+    if (coachNav) coachNav.setAttribute("aria-label", lang === "en" ? "Four steps" : "四步");
     try { localStorage.setItem("tinkerpcb-lang", lang); } catch (e) {}
     if (doc) {
       syncDefaultName();
@@ -989,14 +1005,14 @@
     var msg = (ev && ev.message) ? String(ev.message).slice(0, 90) : "未知錯誤";
     try {
       var st = document.getElementById("status");
-      st.textContent = "出錯：" + msg;
+      st.textContent = (lang === "en" ? "Error: " : "出錯：") + msg;
       st.style.color = "#b3402f";
       document.title = "ERR " + msg;
     } catch (e) {}
   });
 
   var modeParam = location.search.indexOf("mode=flat") >= 0;
-  var doc, undo = [], selected = null, wire = null, hoverPad = null, cursorPt = null, layer = "all", mode = modeParam ? "flat" : "3d", cam = null;
+  var doc, undo = [], redo = [], selected = null, wire = null, hoverPad = null, cursorPt = null, layer = "all", mode = modeParam ? "flat" : "3d", cam = null;
   var view = { zoom: 1, panX: 0, panY: 0, s: 8, ox: 20, oy: 20 };
   var drag = null;
   var canvas = document.getElementById("board");
@@ -1010,10 +1026,15 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2200);
   }
+  function syncHist() {
+    document.getElementById("undo").disabled = !undo.length;
+    document.getElementById("redo").disabled = !redo.length;
+  }
   function snapshot() {
     undo.push(PCB.clone(doc));
     if (undo.length > 40) undo.shift();
-    document.getElementById("undo").disabled = false;
+    redo = [];
+    syncHist();
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(doc)); } catch (e) {}
@@ -1371,15 +1392,15 @@
   }
 
   function hitPad(x, y) {
-    var best = null, bestD = 14;
+    var best = null, bestD = 1e9;
     doc.parts.forEach(function (part) {
       if (PCB.partById(part.type).mechanical) return;
       PCB.worldPads(part).forEach(function (p) {
-        if (p.mechanical) return;
+        if (p.mechanical || p.npth) return;
         var c = b2c(p.x, p.y);
         var d = Math.hypot(x - c[0], y - c[1]);
-        var lim = Math.max(12, (p.dia / 2) * view.s + 6);
-        if (d < lim && d < bestD) { bestD = d; best = { uid: part.uid, pad: p.id, label: p.label, ref: part.ref, x: p.x, y: p.y }; }
+        var lim = Math.max(22, ((p.dia || p.drill || 1.6) / 2) * view.s + 8);
+        if (d <= lim && d < bestD) { bestD = d; best = { uid: part.uid, pad: p.id, label: p.label, ref: part.ref, x: p.x, y: p.y }; }
       });
     });
     return best;
@@ -1696,7 +1717,7 @@ var mainEl = document.querySelector("main");
     try {
       drawInner();
     } catch (e) {
-      setStatus("出錯：" + String(e && e.message ? e.message : e).slice(0, 80));
+      setStatus(t("err") + String(e && e.message ? e.message : e).slice(0, 80));
     }
   }
   function drawInner() {
@@ -1778,6 +1799,16 @@ var mainEl = document.querySelector("main");
       PCB.worldPads(part).forEach(function (p) {
         var c = b2c(p.x, p.y);
         var padFill = p.mechanical ? "#c8b894" : (p.ring ? "#f4cf68" : "#e8c474");
+        if (p.npth) {
+          ctx.beginPath();
+          ctx.arc(c[0], c[1], Math.max(1.6, (p.drill / 2) * view.s), 0, Math.PI * 2);
+          ctx.fillStyle = "#18241e";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(244, 241, 234, 0.75)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          return;
+        }
         if (p.shape === "rect") {
           var hw = p.w / 2 * view.s, hh = p.h / 2 * view.s;
           ctx.fillStyle = padFill;
@@ -2037,8 +2068,26 @@ var mainEl = document.querySelector("main");
     });
   }
 
+  var fingers = {};
+  var pinch = null;
+  function pinchDist() {
+    var ids = Object.keys(fingers);
+    if (ids.length < 2) return 0;
+    var a = fingers[ids[0]], b = fingers[ids[1]];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
   canvas.addEventListener("pointerdown", function (e) {
     canvas.focus();
+    fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (Object.keys(fingers).length >= 2) {
+      if (drag && drag.kind === "move") {
+        var moved = PCB.findPart(doc, drag.uid);
+        if (moved) { moved.x = drag.bx; moved.y = drag.by; }
+      }
+      drag = null;
+      pinch = { dist: pinchDist() };
+      return;
+    }
     if (mode === "3d") {
       if (three3d) return; /* OrbitControls owns rotation */
       drag = { kind: "orbit", pid: e.pointerId, cx: e.clientX, cy: e.clientY, yaw: cam ? cam.yaw : 0.36, pitch: cam ? cam.pitch : 0.78 };
@@ -2080,6 +2129,22 @@ var mainEl = document.querySelector("main");
     draw();
   });
   canvas.addEventListener("pointermove", function (e) {
+    if (fingers[e.pointerId]) fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (Object.keys(fingers).length >= 2 && pinch && pinch.dist > 8) {
+      var distNow = pinchDist();
+      if (distNow > 8 && Math.abs(distNow - pinch.dist) > 1) {
+        var ratio = pinch.dist / distNow;
+        if (mode === "3d" && three3d) dolly3D(ratio);
+        else if (mode === "3d" && cam) cam.dist = Math.max(42, Math.min(240, cam.dist * ratio));
+        else {
+          view.zoom = Math.max(0.6, Math.min(4, view.zoom / ratio));
+          fit();
+        }
+        pinch.dist = distNow;
+        draw();
+      }
+      return;
+    }
     var pt = clientToBoard(e.clientX, e.clientY);
     cursorPt = pt;
     if (mode === "flat") {
@@ -2099,7 +2164,7 @@ var mainEl = document.querySelector("main");
     if (!drag || drag.pid !== e.pointerId) return;
     if (drag.kind === "orbit") {
       cam.yaw = drag.yaw + (e.clientX - drag.cx) * 0.008;
-      cam.pitch = Math.max(0.35, Math.min(1.35, drag.pitch - (e.clientY - drag.cy) * 0.005));
+      cam.pitch = Math.max(0.25, Math.min(Math.PI - 0.25, drag.pitch - (e.clientY - drag.cy) * 0.006));
       draw();
       return;
     }
@@ -2119,11 +2184,17 @@ var mainEl = document.querySelector("main");
       draw();
     }
   });
+  canvas.addEventListener("pointercancel", function (e) {
+    delete fingers[e.pointerId];
+    if (Object.keys(fingers).length < 2) pinch = null;
+  });
   canvas.addEventListener("pointerleave", function () {
     cursorPt = null;
     if (hoverPad) { hoverPad = null; if (mode === "flat") draw(); }
   });
   canvas.addEventListener("pointerup", function (e) {
+    delete fingers[e.pointerId];
+    if (Object.keys(fingers).length < 2) pinch = null;
     if (!drag || drag.pid !== e.pointerId) return;
     if (drag.kind === "move" && drag.moved) {
       var part = PCB.findPart(doc, drag.uid);
@@ -2154,7 +2225,7 @@ var mainEl = document.querySelector("main");
   canvas.addEventListener("wheel", function (e) {
     e.preventDefault();
     if (mode === "3d" && cam) {
-      cam.dist = Math.max(42, Math.min(160, cam.dist + (e.deltaY > 0 ? 6 : -6)));
+      cam.dist = Math.max(42, Math.min(240, cam.dist + (e.deltaY > 0 ? 6 : -6)));
       draw();
       return;
     }
@@ -2192,22 +2263,36 @@ var mainEl = document.querySelector("main");
         }
       }
     }
-    if ((e.metaKey || e.ctrlKey) && e.key === "z") {
+    if ((e.metaKey || e.ctrlKey) && (e.key === "y" || e.key === "Y" || (e.shiftKey && (e.key === "z" || e.key === "Z")))) {
+      e.preventDefault();
+      document.getElementById("redo").click();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && (e.key === "z" || e.key === "Z")) {
       e.preventDefault();
       document.getElementById("undo").click();
     }
   });
 
-  document.getElementById("undo").addEventListener("click", function () {
-    if (!undo.length) return;
-    doc = undo.pop();
+  function restore(next) {
+    doc = next;
     selected = null;
     wire = null;
-    this.disabled = !undo.length;
+    syncHist();
     syncHead();
     renderSide();
     draw();
     save();
+  }
+  document.getElementById("undo").addEventListener("click", function () {
+    if (!undo.length) return;
+    redo.push(PCB.clone(doc));
+    restore(undo.pop());
+  });
+  document.getElementById("redo").addEventListener("click", function () {
+    if (!redo.length) return;
+    undo.push(PCB.clone(doc));
+    restore(redo.pop());
   });
   document.getElementById("download").addEventListener("click", function () {
     var btn = this;
@@ -2222,7 +2307,7 @@ var mainEl = document.querySelector("main");
       a.href = URL.createObjectURL(blob);
       a.download = (safe || "board") + "-jlc.zip";
       a.click();
-      URL.revokeObjectURL(a.href);
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1500);
       toast(t("downloaded"));
       showTab("fab");
     } catch (err) {
